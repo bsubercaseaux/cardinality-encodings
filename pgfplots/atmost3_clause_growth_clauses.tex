@@ -1,0 +1,18 @@
+\begin{tikzpicture}
+\begin{axis}[
+  title={AtMost3 clause growth},
+  xlabel={n (number of input variables)},
+  ylabel={\# clauses},
+  grid=major,
+  legend pos=north west,
+]
+\addplot+[mark=*, line width=0.9pt] coordinates {(500, 3476) (1500, 7151) (2500, 10751) (3500, 15221) (4500, 18261) (5500, 21551) (6500, 25151) (7500, 30565) (8500, 33762) (9500, 36896)};
+\addlegendentry{Gen dgc}
+\addplot+[mark=*, line width=0.9pt] coordinates {(500, 4758) (1500, 13664) (2500, 21061) (3500, 23061) (4500, 32018) (5500, 34018) (6500, 36018) (7500, 46733) (8500, 48733) (9500, 50733)};
+\addlegendentry{Gen dgpe}
+\addplot+[mark=*, line width=0.9pt] coordinates {(500, 10784) (1500, 46624) (2500, 53328) (3500, 57328) (4500, 70624) (5500, 74624) (6500, 78624) (7500, 86960) (8500, 90960) (9500, 94960)};
+\addlegendentry{Gen gpe}
+\addplot+[mark=*, line width=0.9pt] coordinates {(500, 3476) (1500, 10476) (2500, 17476) (3500, 24476) (4500, 31476) (5500, 38476) (6500, 45476) (7500, 52476) (8500, 59476) (9500, 66476)};
+\addlegendentry{PySAT seqcounter}
+\end{axis}
+\end{tikzpicture}

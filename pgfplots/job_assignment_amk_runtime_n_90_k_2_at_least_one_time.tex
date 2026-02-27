@@ -1,0 +1,18 @@
+\begin{tikzpicture}
+\begin{axis}[
+  title={Job assignment AMk runtime (N=90, k=2, at-least-one)},
+  xlabel={n (number of input variables)},
+  ylabel={time (ms)},
+  grid=major,
+  legend pos=north west,
+]
+\addplot+[mark=*, line width=0.9pt] coordinates {(10, 1.333333333) (20, 10.66666667) (30, 17.33333333) (40, 34.66666667) (50, 53) (60, 90.66666667) (70, 101.3333333) (80, 198) (90, 206.3333333)};
+\addlegendentry{cardnetwrk}
+\addplot+[mark=*, line width=0.9pt] coordinates {(10, 1) (20, 6.666666667) (30, 15.33333333) (40, 52) (50, 101.3333333) (60, 167.3333333) (70, 242) (80, 617.3333333) (90, 1123)};
+\addlegendentry{dgpe}
+\addplot+[mark=*, line width=0.9pt] coordinates {(10, 1) (20, 4.666666667) (30, 18.33333333) (40, 42) (50, 87.33333333) (60, 132.3333333) (70, 162.3333333) (80, 404.6666667) (90, 353)};
+\addlegendentry{gpe}
+\addplot+[mark=*, line width=0.9pt] coordinates {(10, 0) (20, 1.666666667) (30, 4) (40, 4) (50, 9.333333333) (60, 55.66666667) (70, 79) (80, 94.66666667) (90, 140.6666667)};
+\addlegendentry{seqcounter}
+\end{axis}
+\end{tikzpicture}

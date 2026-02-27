@@ -1,0 +1,14 @@
+\begin{tikzpicture}
+\begin{axis}[
+  title={AtMost2 time growth [encoding]},
+  xlabel={\$n\$},
+  ylabel={encoding time (ms)},
+  grid=major,
+  legend pos=north west,
+]
+\addplot+[mark=*, line width=0.9pt] coordinates {(6, 0.554083)};
+\addlegendentry{seqcounter}
+\addplot+[mark=*, line width=0.9pt] coordinates {(6, 0.567792)};
+\addlegendentry{seqcounter\_native}
+\end{axis}
+\end{tikzpicture}

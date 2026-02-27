@@ -1,0 +1,16 @@
+\begin{tikzpicture}
+\begin{axis}[
+  title={Job assignment AMk runtime (N sweep, k=2, at-least-one) [end-to-end]},
+  xlabel={\$n\$},
+  ylabel={end-to-end time (ms)},
+  grid=major,
+  legend pos=north west,
+]
+\addplot+[mark=*, line width=0.9pt] coordinates {(200, 1.600834) (2200, 16.145292)};
+\addlegendentry{dgpe}
+\addplot+[mark=*, line width=0.9pt] coordinates {(200, 4.362375) (2200, 17.85975)};
+\addlegendentry{seqcounter}
+\addplot+[mark=*, line width=0.9pt] coordinates {(200, 2.099875) (2200, 22.934042)};
+\addlegendentry{seqcounter\_native}
+\end{axis}
+\end{tikzpicture}

@@ -1,0 +1,16 @@
+\begin{tikzpicture}
+\begin{axis}[
+  title={Job assignment AMk runtime (N=8200, k=2, at-least-one)},
+  xlabel={\$n\$},
+  ylabel={solve time (ms)},
+  grid=major,
+  legend pos=north west,
+]
+\addplot+[mark=*, line width=0.9pt] coordinates {(200, 0) (2200, 0) (4200, 0) (6200, 0) (8200, 1)};
+\addlegendentry{dgc}
+\addplot+[mark=*, line width=0.9pt] coordinates {(200, 0) (2200, 0) (4200, 0) (6200, 0) (8200, 1)};
+\addlegendentry{dgpe}
+\addplot+[mark=*, line width=0.9pt] coordinates {(200, 0) (2200, 0) (4200, 0) (6200, 0) (8200, 0)};
+\addlegendentry{gpe}
+\end{axis}
+\end{tikzpicture}

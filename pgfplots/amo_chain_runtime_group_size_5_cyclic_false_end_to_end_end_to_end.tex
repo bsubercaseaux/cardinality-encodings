@@ -1,0 +1,12 @@
+\begin{tikzpicture}
+\begin{axis}[
+  title={AMO chain runtime (group\_size=5, cyclic=False) [end-to-end]},
+  xlabel={\$n\$},
+  ylabel={end-to-end time (ms)},
+  grid=major,
+  legend pos=north west,
+]
+\addplot+[mark=*, line width=0.9pt] coordinates {(100, 0.253916)};
+\addlegendentry{seqcounter\_amo}
+\end{axis}
+\end{tikzpicture}
