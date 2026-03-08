@@ -1,6 +1,6 @@
 # Cardinality Encodings
 
-Code associated to the submission "New Constructions and Lower Bounds for CNF Encodings of Cardinality Constraints" 
+Code associated with the submission "Almost Optimal CNF Encodings of Cardinality Constraints" 
 by Andrew Krapivin, Benjamin Przybocki, and Bernardo Subercaseaux.
 
 ## Counts
