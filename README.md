@@ -3,6 +3,9 @@
 Code associated with the submission "Near-Optimal Encodings of Cardinality Constraints" 
 by Andrew Krapivin, Benjamin Przybocki, and Bernardo Subercaseaux.
 
+
+This repository requires the PySAT (https://pysathq.github.io/) library installed.
+
 ## Counts
 
 For `k=2`
