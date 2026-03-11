@@ -54,13 +54,16 @@ def amk_dgpe(
     if bound >= n:
         return cnf, (vpool or IDPool())
     if bound == 0:
+        append_clause = cnf.clauses.append
         for x in lits:
-            cnf.append([-abs(x)])
+            append_clause([-abs(x)])
+        cnf.nv = max(cnf.nv, max(abs(l) for l in lits))
         return cnf, (vpool or IDPool())
 
     max_inp = max(abs(l) for l in lits)
     if vpool is None:
         vpool = IDPool(start_from=max_inp + 1)
+    append_clause = cnf.clauses.append
 
     # Choose p and assign x's to points in [p]^(k+1)
     p = _ceil_root(n, bound + 1)
@@ -77,18 +80,18 @@ def amk_dgpe(
     A_vars: Dict[Tuple[str, int, Tuple[int, ...]], int] = {}
     for d in range(1, bound + 2):
         for u in _all_tuples(p, bound):
-            A_vars[("A", d, u)] = vpool.id(("A", d, u, vpool.top+1))
+            A_vars[("A", d, u)] = vpool.id()
 
     # Allocate w_d for d in [2..k+1]
     w_vars: Dict[Tuple[str, int], int] = {}
     for d in range(2, bound + 2):
-        w_vars[("w", d)] = vpool.id(("w", d, vpool.top+1))
+        w_vars[("w", d)] = vpool.id()
 
     # ∧_{i∈I} (x_i ∨ A1, i/1)  meaning  x_i -> A1,proj
     for x, t in x_point.items():
         proj = _project_drop_coord(t, 1)  # length k
         a = A_vars[("A", 1, proj)]
-        cnf.append([-x, a])
+        append_clause([-x, a])
 
     #  ∧_{i∈I} (x_i ∨ OR_{d=2..k+1} A_d, i/d)  meaning x_i -> (∨ A_d,proj_d)
     for x, t in x_point.items():
@@ -96,14 +99,14 @@ def amk_dgpe(
         for d in range(2, bound + 2):
             proj = _project_drop_coord(t, d)  # drop d-th coord, length k
             lits.append(A_vars[("A", d, proj)])
-        cnf.append(lits)
+        append_clause(lits)
 
     #  ∧_{d=2..k+1} AtMostk({A_d,u | u in [p]^k})
     # Ben suggested we could start from 1 as well.
     for d in range(2, bound + 2):
         ad_list = [A_vars[("A", d, u)] for u in _all_tuples(p, bound)]
         amk = CardEnc.atmost(lits=ad_list, bound=bound, vpool=vpool, encoding=amk_encoding)
-        cnf.extend(amk.clauses)
+        cnf.clauses.extend(amk.clauses)
 
     # ∧_{d=2..k+1} ∧_{i in [p]^(k-1)} (w_d ∨ AtMostOne({A1, i' | i'/(d-1)=i}))
     # 
@@ -124,19 +127,20 @@ def amk_dgpe(
             amo = CardEnc.atmost(lits=bucket, bound=1, vpool=vpool, encoding=amo_encoding)
             # Guard every clause by OR-ing w_d
             for cl in amo.clauses:
-                cnf.append([-wd] + cl)
+                append_clause([-wd] + cl)
 
     #  AtMostOne({w_d | d in [2..k+1]})
     w_list = [w_vars[("w", d)] for d in range(2, bound + 2)]
     if len(w_list) > 1:
         amo_w = CardEnc.atmost(lits=w_list, bound=1, vpool=vpool, encoding=amo_encoding)
-        cnf.extend(amo_w.clauses)
+        cnf.clauses.extend(amo_w.clauses)
 
     # ∧_{d=2..k+1} ∧_{u in [p]^k} (A_d,u ∨ w_d)  meaning  A_d,u -> w_d  i.e. (¬A_d,u ∨ w_d)
     for d in range(2, bound + 2):
         wd = w_vars[("w", d)]
         for u in _all_tuples(p, bound):
             adu = A_vars[("A", d, u)]
-            cnf.append([-adu, wd])
+            append_clause([-adu, wd])
 
+    cnf.nv = max(cnf.nv, vpool.top, max_inp)
     return cnf, vpool

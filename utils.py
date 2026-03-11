@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from numbers import Integral, Real
 import os
 import re
+import subprocess
+import tempfile
 import time
 from pathlib import Path
 from typing import Callable
@@ -98,6 +101,124 @@ def write_pgfplots(
     lines.extend([r"\end{axis}", r"\end{tikzpicture}", ""])
     out_path.write_text("\n".join(lines), encoding="utf-8")
     return out_path
+
+
+def _format_table_number(value) -> str:
+    if isinstance(value, Integral):
+        return f"{int(value):,}"
+    if isinstance(value, Real):
+        if float(value).is_integer():
+            return f"{int(value):,}"
+        return f"{float(value):.10g}"
+    return str(value)
+
+
+def write_counts_tables(
+    df: pd.DataFrame,
+    *,
+    k: int,
+    out_dir: Path,
+    x_col: str = "n",
+) -> Path:
+    required_columns = {x_col, "encoding", "clauses", "aux_vars"}
+    missing = required_columns.difference(df.columns)
+    if missing:
+        missing_list = ", ".join(sorted(missing))
+        raise ValueError(f"Missing required columns for counts table generation: {missing_list}")
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / f"atmost{k}_count_tables.tex"
+
+    encodings = list(dict.fromkeys(df["encoding"].tolist()))
+    x_values = sorted(df[x_col].dropna().unique().tolist())
+
+    metric_specs = [
+        ("clauses", f"Clause counts for AtMost{k} encodings.", f"tab:atmost{k}-clause-counts"),
+        ("aux_vars", f"Auxiliary-variable counts for AtMost{k} encodings.", f"tab:atmost{k}-aux-counts"),
+    ]
+
+    lines: list[str] = []
+    for metric, caption, label in metric_specs:
+        pivot = df.pivot(index=x_col, columns="encoding", values=metric)
+        lines.extend(
+            [
+                r"\begin{table}[t]",
+                r"\centering",
+                rf"\caption{{{_latex_escape(caption)}}}",
+                rf"\label{{{_latex_escape(label)}}}",
+                r"\small",
+                r"\setlength{\tabcolsep}{5pt}",
+                r"\begin{tabular}{r|" + ("r" * len(encodings)) + r"}",
+                r"\toprule",
+                "$n$ & " + " & ".join(_latex_escape(enc) for enc in encodings) + r" \\",
+                r"\midrule",
+            ]
+        )
+
+        for x in x_values:
+            row = [_format_table_number(x)]
+            for enc in encodings:
+                value = pivot.at[x, enc] if x in pivot.index and enc in pivot.columns else None
+                if pd.isna(value):
+                    row.append("--")
+                else:
+                    row.append(_format_table_number(int(value)))
+            lines.append(" & ".join(row) + r" \\")
+
+        lines.extend(
+            [
+                r"\bottomrule",
+                r"\end{tabular}",
+                r"\end{table}",
+                "",
+            ]
+        )
+
+    out_path.write_text("\n".join(lines), encoding="utf-8")
+    return out_path
+
+
+def scranfilize_cnf(
+    cnf: CNF,
+    *,
+    seed: int | None = None,
+    scranfilize_bin: str = "scranfilize",
+) -> CNF:
+    with tempfile.TemporaryDirectory(prefix="scranfilize_") as tmp_dir:
+        in_path = Path(tmp_dir) / "input.cnf"
+        out_path = Path(tmp_dir) / "output.cnf"
+
+        max_var = 0
+        for clause in cnf.clauses:
+            for lit in clause:
+                max_var = max(max_var, abs(lit))
+
+        # Some builders leave cnf.nv stale; scranfilize validates the header strictly.
+        dump_cnf = cnf
+        if cnf.nv < max_var:
+            dump_cnf = CNF(from_clauses=cnf.clauses)
+            dump_cnf.nv = max_var
+
+        dump_cnf.to_file(str(in_path))
+
+        cmd = [scranfilize_bin]
+        if seed is not None:
+            cmd.extend(["-s", str(seed)])
+        cmd.extend([str(in_path), str(out_path)])
+
+        try:
+            subprocess.run(cmd, check=True, capture_output=True, text=True)
+        except FileNotFoundError as exc:
+            raise RuntimeError(
+                f"Could not find '{scranfilize_bin}' in PATH while scrambling CNF."
+            ) from exc
+        except subprocess.CalledProcessError as exc:
+            stderr = (exc.stderr or "").strip()
+            stdout = (exc.stdout or "").strip()
+            details = stderr or stdout or "no tool output"
+            raise RuntimeError(f"scranfilize failed: {details}") from exc
+
+        return CNF(from_file=str(out_path))
 
 
 def solve_cnf(cnf: CNF, *, dump_path: str | None = None) -> tuple[int, bool]:

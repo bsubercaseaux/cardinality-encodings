@@ -2,13 +2,68 @@ from __future__ import annotations
 
 import functools
 import itertools
+import json
 import math
+from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from pysat.card import CardEnc, EncType
 from pysat.formula import CNF, IDPool
 
 from prime_powers import get_prime_powers
+
+
+_DGC_M_CACHE_VERSION = 1
+_DGC_M_CACHE_PATH = Path(__file__).resolve().parent / ".cache" / "dgc_m_choice_cache.json"
+
+
+def _dgc_m_cache_key(
+    n: int,
+    k: int,
+    *,
+    amk_encoding: EncType,
+    amo_encoding: EncType,
+    k2_family: str,
+) -> str:
+    # Include all parameters that affect the m-search objective.
+    return f"v{_DGC_M_CACHE_VERSION}:{n}:{k}:{int(amk_encoding)}:{int(amo_encoding)}:{k2_family}"
+
+
+@functools.lru_cache(maxsize=1)
+def _load_dgc_m_choice_cache() -> Dict[str, int]:
+    try:
+        raw = json.loads(_DGC_M_CACHE_PATH.read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return {}
+
+    if not isinstance(raw, dict):
+        return {}
+    if raw.get("version") != _DGC_M_CACHE_VERSION:
+        return {}
+    entries = raw.get("entries")
+    if not isinstance(entries, dict):
+        return {}
+
+    out: Dict[str, int] = {}
+    for key, value in entries.items():
+        if isinstance(key, str) and isinstance(value, int) and value > 0:
+            out[key] = value
+    return out
+
+
+def _save_dgc_m_choice_cache(entries: Dict[str, int]) -> None:
+    try:
+        _DGC_M_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "version": _DGC_M_CACHE_VERSION,
+            "entries": entries,
+        }
+        tmp = _DGC_M_CACHE_PATH.with_suffix(".tmp")
+        tmp.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
+        tmp.replace(_DGC_M_CACHE_PATH)
+    except OSError:
+        # Cache persistence is a best-effort optimization only.
+        return
 
 
 @functools.lru_cache(maxsize=64)
@@ -63,7 +118,7 @@ def _next_prime_power(x: int) -> int:
 @functools.lru_cache(maxsize=64)
 def _pair_cover_free_family(m: int) -> tuple[int, int, List[List[int]], Dict[int, List[int]]]:
     """
-    Legacy k=2 family: distinct pairs over [ell].
+    k=2 family: distinct pairs over [ell].
     """
     if m <= 0:
         return 2, 2, [], {0: [], 1: []}
@@ -88,6 +143,7 @@ def _pair_cover_free_family(m: int) -> tuple[int, int, List[List[int]], Dict[int
 def _sperner_cover_free_family(m: int) -> tuple[int, int, List[List[int]], Dict[int, List[int]]]:
     """
     (k-1)-cover-free family specialized for k=2 using a Sperner family.
+    All subsets of size floor(ell/2) form an antichain, and we pick the first
     subsets of size floor(ell/2), with the smallest ell such that C(ell, r) >= m.
     """
     if m <= 0:
@@ -220,6 +276,19 @@ def _choose_m(
     Choose m adaptively by minimizing a proxy for clause count.
     This tunes constants for practical sizes while keeping the same DGC structure.
     """
+    cache_key = _dgc_m_cache_key(
+        n,
+        k,
+        amk_encoding=amk_encoding,
+        amo_encoding=amo_encoding,
+        k2_family=k2_family,
+    )
+    cache = _load_dgc_m_choice_cache()
+    cached_m = cache.get(cache_key)
+    if cached_m is not None:
+        _, ell, h_sets, h_inv = _build_cover_free_family(cached_m, k, k2_family=k2_family)
+        return cached_m, ell, h_sets, h_inv
+
     if k == 2:
         if k2_family == "sperner":
             # Sperner: ell = Theta(log m), practical optima around m ~= sqrt(n).
@@ -234,14 +303,17 @@ def _choose_m(
     else:
         log_base = max(2, k)
         logk_n = math.log(max(2, n), log_base)
+        print(f"logk_n = {logk_n}")
         base_m = max(k + 1, int(math.ceil(math.sqrt(n * k * max(1.0, logk_n)))))
+        print(f"base_m = {base_m}")
         factors = [0.2, 0.3, 0.45, 0.6, 0.8, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0]
     m_cap = min(n, max(k + 1, int(base_m * 8)))
     candidates = {
         max(k + 1, min(m_cap, int(round(base_m * f))))
         for f in factors
     }
-    candidates.update({k + 1, min(m_cap, base_m)})
+    print(f"candidates = {candidates}")
+    # candidates.update({k + 1, min(m_cap, base_m)})
     if k == 2:
         candidates.update(
             {
@@ -250,10 +322,11 @@ def _choose_m(
                 max(k + 1, min(m_cap, int(round(2.0 * math.sqrt(n))))),
             }
         )
-
+    print(f"candidates = {candidates}")
     best = None
 
     def eval_m(m: int):
+        print(f"evaluating m = {m}")
         _, ell, h_sets, h_inv = _build_cover_free_family(m, k, k2_family=k2_family)
         rows = (n + m - 1) // m
         num_l = rows * ell
@@ -293,6 +366,8 @@ def _choose_m(
 
     assert best is not None
     _, m, ell, h_sets, h_inv = best
+    cache[cache_key] = m
+    _save_dgc_m_choice_cache(cache)
     return m, ell, h_sets, h_inv
 
 
@@ -319,7 +394,7 @@ def amk_dgc(
     H_j is instantiated as:
       - k=2: selectable `k2_family`:
           - "sperner": uniform subsets of [ell] of size ell/2
-          - "pair": legacy family of distinct pairs
+          - "pair":  family of distinct pairs
       - k>2: deterministic polynomial (k-1)-cover-free family over F_q
     """
     if bound < 0:
@@ -332,8 +407,10 @@ def amk_dgc(
     if bound >= n:
         return cnf, (vpool or IDPool())
     if bound == 0:
+        append_clause = cnf.clauses.append
         for x in lits:
-            cnf.append([-x])
+            append_clause([-x])
+        cnf.nv = max(cnf.nv, max(abs(l) for l in lits))
         return cnf, (vpool or IDPool())
 
     # The grid-compression regime targets k >= 2 and large n.
@@ -342,19 +419,21 @@ def amk_dgc(
         if vpool is None:
             vpool = IDPool(start_from=max_inp + 1)
         direct = CardEnc.atmost(lits=lits, bound=bound, vpool=vpool, encoding=amk_encoding)
-        cnf.extend(direct.clauses)
+        cnf.clauses.extend(direct.clauses)
+        cnf.nv = max(cnf.nv, vpool.top, max_inp)
         return cnf, vpool
 
     if k2_family not in {"sperner", "pair"}:
         raise ValueError(f"unknown k2_family={k2_family!r}; expected 'sperner' or 'pair'")
 
-    threshold = min_n_for_dgc if min_n_for_dgc is not None else (bound + 1) ** (bound + 2)
+    threshold = min_n_for_dgc if min_n_for_dgc is not None else (bound+1) ** (bound)
     if n <= threshold:
         max_inp = max(abs(l) for l in lits)
         if vpool is None:
             vpool = IDPool(start_from=max_inp + 1)
         direct = CardEnc.atmost(lits=lits, bound=bound, vpool=vpool, encoding=amk_encoding)
-        cnf.extend(direct.clauses)
+        cnf.clauses.extend(direct.clauses)
+        cnf.nv = max(cnf.nv, vpool.top, max_inp)
         return cnf, vpool
 
     max_inp = max(abs(l) for l in lits)
@@ -362,6 +441,7 @@ def amk_dgc(
         vpool = IDPool(start_from=max_inp + 1)
 
     k = bound
+    print("choosing m...")
     m, ell, h_sets, h_inv = _choose_m(
         n,
         k,
@@ -369,6 +449,7 @@ def amk_dgc(
         amo_encoding=amo_encoding,
         k2_family=k2_family,
     )
+    print(f"chosen m = {m}")
     rows = (n + m - 1) // m
     l_matrix_size = rows * ell
 
@@ -381,13 +462,15 @@ def amk_dgc(
             vpool=vpool,
             encoding=EncType.seqcounter,
         )
-        cnf.extend(direct.clauses)
+        cnf.clauses.extend(direct.clauses)
+        cnf.nv = max(cnf.nv, vpool.top, max_inp)
         return cnf, vpool
 
-    scope = object()
-    l_var = lambda i, p: vpool.id(("dgc_L", scope, i, p))
-    c_var = [vpool.id(("dgc_c", scope, j)) for j in range(m)]
-    ov_var = [vpool.id(("dgc_ov", scope, p)) for p in range(ell)]
+    # Allocate all DGC variables once; direct indexing is much faster than repeated IDPool lookups.
+    l_vars: List[List[int]] = [[vpool.id() for _ in range(ell)] for _ in range(rows)]
+    c_var = [vpool.id() for _ in range(m)]
+    ov_var = [vpool.id() for _ in range(ell)]
+    append_clause = cnf.clauses.append
 
     # Place input literals in M-grid by row-major order.
     lit_pos: List[Tuple[int, int, int]] = []  # (lit, row_idx, col_idx)
@@ -398,14 +481,14 @@ def amk_dgc(
 
     # (4) M_{i,j} -> c_j and (8) M_{i,j} -> OR_{p in H_j} L_{i,p}
     for lit, i, j in lit_pos:
-        cnf.append([-lit, c_var[j]])
+        append_clause([-lit, c_var[j]])
         hs = h_sets[j]
-        cnf.append([-lit] + [l_var(i, p) for p in hs])
+        append_clause([-lit] + [l_vars[i][p] for p in hs])
 
     # (3) AtMostK over all L_{i,p}
-    all_l = [l_var(i, p) for i in range(rows) for p in range(ell)]
+    all_l = [l_vars[i][p] for i in range(rows) for p in range(ell)]
     amk_l = CardEnc.atmost(lits=all_l, bound=k, vpool=vpool, encoding=amk_encoding)
-    cnf.extend(amk_l.clauses)
+    cnf.clauses.extend(amk_l.clauses)
 
     # (9) ov_p OR AtMostOne({c_j | j in H^{-1}(p)})
     #     Equivalently, if ov_p is false then the AMO must hold.
@@ -416,11 +499,12 @@ def amk_dgc(
         c_lits = [c_var[j] for j in cols]
         amo = CardEnc.atmost(lits=c_lits, bound=1, vpool=vpool, encoding=amo_encoding)
         for cl in amo.clauses:
-            cnf.append([ov_var[p]] + cl)
+            append_clause([ov_var[p]] + cl)
 
     # (10) L_{i,p} -> not ov_p
     for i in range(rows):
         for p in range(ell):
-            cnf.append([-l_var(i, p), -ov_var[p]])
+            append_clause([-l_vars[i][p], -ov_var[p]])
 
+    cnf.nv = max(cnf.nv, vpool.top, max_inp)
     return cnf, vpool

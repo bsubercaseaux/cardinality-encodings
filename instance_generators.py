@@ -32,20 +32,21 @@ def build_big_amk_benchmark(
     rng = random.Random(seed)
 
     cnf = CNF()
+    append_clause = cnf.clauses.append
     vpool = IDPool()
     x = lambda g, c: vpool.id(f"x_{g}_{c}")
 
     for g in range(1, groups + 1):
         lits = [x(g, c) for c in range(1, group_size + 1)]
-        cnf.append(lits)
+        append_clause(lits)
 
         for a in range(1, group_size + 1):
             for b in range(a + 1, group_size + 1):
-                cnf.append([-x(g, a), -x(g, b)])
+                append_clause([-x(g, a), -x(g, b)])
 
     distinguished = [x(g, 1) for g in range(1, groups + 1)]
     card, vpool = encoder_func(lits=distinguished, bound=k, vpool=vpool)
-    cnf.extend(card.clauses)
+    cnf.clauses.extend(card.clauses)
 
     if incompat_per_group > 0:
         for g in range(1, groups + 1):
@@ -54,12 +55,13 @@ def build_big_amk_benchmark(
                 if h == g:
                     continue
                 a = rng.randint(2, group_size)
-                cnf.append([-x(g, a), -x(h, 1)])
+                append_clause([-x(g, a), -x(h, 1)])
 
     if force_unsat:
         for g in rng.sample(range(1, groups + 1), k + 1):
-            cnf.append([x(g, 1)])
+            append_clause([x(g, 1)])
 
+    cnf.nv = max(cnf.nv, vpool.top)
     return cnf, vpool
 
 
@@ -89,23 +91,35 @@ def build_single_large_amk_instance(
     x = [vpool.id(f"x_{i}") for i in range(1, n + 1)]
 
     card, vpool = encoder_func(lits=x, bound=k, vpool=vpool)
-    cnf.extend(card.clauses)
+    cnf = card
+    append_clause = cnf.clauses.append
 
     if forced_true:
         rng = random.Random(seed)
-        region_size = 5  
+        region_size = 10 
         covered_pos = set()
         regions = 0 
+        # while regions < forced_true:
+        #     region_start = rng.randint(0, n-region_size)
+        #     region = range(region_start, region_start + region_size)
+        #     if len(set(region) & covered_pos) != 0:
+        #         continue
+        #     for el in region:
+        #         covered_pos.add(el)
+        #     regions += 1
+        #     append_clause([x[el] for el in region])
         while regions < forced_true:
-            region_start = rng.randint(0, n-region_size)
-            region = range(region_start, region_start + region_size)
+            # region_start = rng.randint(0, n-region_size)
+            # region = range(region_start, region_start + region_size)
+            region = rng.sample(range(n), region_size)
             if len(set(region) & covered_pos) != 0:
                 continue
             for el in region:
                 covered_pos.add(el)
             regions += 1
-            cnf.append([x[el] for el in region])
+            append_clause([x[el] for el in region])
 
+    cnf.nv = max(cnf.nv, vpool.top)
     return cnf, vpool
 
 
@@ -136,14 +150,15 @@ def build_amo_chain_instance(
 
     rng = random.Random(seed)
     cnf = CNF()
+    append_clause = cnf.clauses.append
     vpool = IDPool()
     x = lambda g, c: vpool.id(f"x_{g}_{c}")
 
     for g in range(1, groups + 1):
         lits = [x(g, c) for c in range(1, group_size + 1)]
-        cnf.append(lits)  # at least one
+        append_clause(lits)  # at least one
         amo_cnf, vpool = amo_encoder(lits=lits, vpool=vpool)
-        cnf.extend(amo_cnf.clauses)
+        cnf.clauses.extend(amo_cnf.clauses)
 
     link_targets = list(range(1, groups))
     if cyclic and groups > 1:
@@ -154,8 +169,37 @@ def build_amo_chain_instance(
         perm = list(range(1, group_size + 1))
         rng.shuffle(perm)
         for c in range(1, group_size + 1):
-            cnf.append([-x(g, c), x(next_g, perm[c - 1])])
+            append_clause([-x(g, c), x(next_g, perm[c - 1])])
 
+    cnf.nv = max(cnf.nv, vpool.top)
+    return cnf, vpool
+
+def build_dag_instance(n: int, k: int, encoder_func: EncoderFunc) -> tuple[CNF, IDPool]:
+    cnf = CNF()
+    vpool = IDPool()
+
+    x = lambda layer, id: vpool.id(f"x_{layer, id}")
+    
+    layers = [[x(1, 1)]]
+    for l in range(2,k+2):
+        layer = []
+        for i in range(1, n+1):
+            layer.append(x(l, i))
+        layers.append(layer)
+    layers.append([x(k+2, 1)]) 
+
+    for i, layer in enumerate(layers):
+        if i != len(layers) - 1:
+            for l in layer:
+                cnf.append([-l] + layers[i+1])
+    cnf.append(layers[0])
+
+    all_vars = []
+    for layer in layers[1:]:
+        all_vars.extend(layer)
+    
+    amk_load, vpool = encoder_func(lits=all_vars, bound=k, vpool=vpool)
+    cnf.clauses.extend(amk_load.clauses)
     return cnf, vpool
 
 
@@ -178,18 +222,21 @@ def build_job_assignment_amk_instance(
     if jobs < 0 or machines <= 0 or k < 0:
         raise ValueError("jobs >= 0, machines > 0, and k >= 0 are required")
 
+    print(f"Running")
     cnf = CNF()
+    append_clause = cnf.clauses.append
     vpool = IDPool()
     x = lambda t, m: vpool.id(f"x_{t}_{m}")
     active = lambda m: vpool.id(f"a_{m}")
 
     machine_vars = [active(m) for m in range(1, machines + 1)]
+    # at most k machines active
     amk_active, vpool = encoder_func(lits=machine_vars, bound=k, vpool=vpool)
-    cnf.extend(amk_active.clauses)
+    cnf.clauses.extend(amk_active.clauses)
 
     for t in range(1, jobs + 1):
         job_lits = [x(t, m) for m in range(1, machines + 1)]
-        cnf.append(job_lits)  # each job assigned to at least one machine
+        append_clause(job_lits)  # each job assigned to at least one machine
 
         if require_exactly_one_machine_per_job:
             # Keep per-job uniqueness compact and separate from benchmarked AMk constraints.
@@ -199,16 +246,18 @@ def build_job_assignment_amk_instance(
                 vpool=vpool,
                 encoding=EncType.seqcounter,
             )
-            cnf.extend(amo.clauses)
+            cnf.clauses.extend(amo.clauses)
 
         for m, lit in enumerate(job_lits, start=1):
-            cnf.append([-lit, active(m)])  # assignment implies machine active
+            append_clause([-lit, active(m)])  # assignment implies machine active
 
+    # each machine gets at most k jobs
     for m in range(1, machines + 1):
         load_lits = [x(t, m) for t in range(1, jobs + 1)]
         amk_load, vpool = encoder_func(lits=load_lits, bound=k, vpool=vpool)
-        cnf.extend(amk_load.clauses)
+        cnf.clauses.extend(amk_load.clauses)
 
+    cnf.nv = max(cnf.nv, vpool.top)
     return cnf, vpool
 
 
@@ -216,19 +265,20 @@ def build_nqueens_instance(
     n: int, k: int, encoder_func: EncoderFunc, *, ball_radius: int = 5
 ) -> tuple[CNF, IDPool]:
     cnf = CNF()
+    append_clause = cnf.clauses.append
     vpool = IDPool()
     x = lambda i, j: vpool.id(f"x_{i}_{j}")
 
     for i in range(n):
-        cnf.append([x(i, j) for j in range(n)])
+        append_clause([x(i, j) for j in range(n)])
 
     for i in range(n):
         card, vpool = encoder_func(lits=[x(i, j) for j in range(n)], bound=k, vpool=vpool)
-        cnf.extend(card.clauses)
+        cnf.clauses.extend(card.clauses)
 
     for j in range(n):
         card, vpool = encoder_func(lits=[x(i, j) for i in range(n)], bound=k, vpool=vpool)
-        cnf.extend(card.clauses)
+        cnf.clauses.extend(card.clauses)
 
     def ball(i: int, j: int, r: int):
         for di, dj in itertools.product(range(-r, r + 1), range(-r, r + 1)):
@@ -238,8 +288,9 @@ def build_nqueens_instance(
 
     for i in range(n):
         for j in range(n):
-            cnf.append([x(a, b) for (a, b) in ball(i, j, ball_radius)])
+            append_clause([x(a, b) for (a, b) in ball(i, j, ball_radius)])
 
+    cnf.nv = max(cnf.nv, vpool.top)
     return cnf, vpool
 
 
@@ -247,32 +298,33 @@ def build_pigeonhole_instance(
     pigeons: int, holes: int, k: int, encoder_func: EncoderFunc
 ) -> tuple[CNF, IDPool]:
     cnf = CNF()
+    append_clause = cnf.clauses.append
     vpool = IDPool()
     x = lambda i, j: vpool.id(f"x_{i}_{j}")
 
     for i in range(1, pigeons + 1):
-        cnf.append([x(i, j) for j in range(1, holes + 1)])
+        append_clause([x(i, j) for j in range(1, holes + 1)])
 
     for j in range(1, holes + 1):
         card, vpool = encoder_func(lits=[x(i, j) for i in range(1, pigeons + 1)], bound=k, vpool=vpool)
-        cnf.extend(card.clauses)
+        cnf.clauses.extend(card.clauses)
 
     for t in range(1, 4):
-        cnf.append([x(t, t)])
+        append_clause([x(t, t)])
 
     m = lambda j, i: vpool.id(f"min_{j}_{i}")
     used = lambda j: vpool.id(f"used_{j}")
 
     for j in range(1, holes + 1):
         for i in range(1, pigeons + 1):
-            cnf.append([-x(i, j), used(j)])
+            append_clause([-x(i, j), used(j)])
 
-        cnf.append([-used(j)] + [m(j, i) for i in range(1, pigeons + 1)])
+        append_clause([-used(j)] + [m(j, i) for i in range(1, pigeons + 1)])
 
         for i in range(1, pigeons + 1):
-            cnf.append([-m(j, i), x(i, j)])
+            append_clause([-m(j, i), x(i, j)])
             for t in range(1, i):
-                cnf.append([-m(j, i), -x(t, j)])
+                append_clause([-m(j, i), -x(t, j)])
 
     prefmin = lambda j, t: vpool.id(f"prefmin_{j}_{t}")
 
@@ -282,16 +334,17 @@ def build_pigeonhole_instance(
             m_j_t = m(j, t)
 
             if t == 1:
-                cnf.append([-m_j_t, p_j_t])
-                cnf.append([-p_j_t, m_j_t])
+                append_clause([-m_j_t, p_j_t])
+                append_clause([-p_j_t, m_j_t])
             else:
                 p_j_prev = prefmin(j, t - 1)
-                cnf.append([-p_j_prev, p_j_t])
-                cnf.append([-m_j_t, p_j_t])
-                cnf.append([-p_j_t, p_j_prev, m_j_t])
+                append_clause([-p_j_prev, p_j_t])
+                append_clause([-m_j_t, p_j_t])
+                append_clause([-p_j_t, p_j_prev, m_j_t])
 
     for j in range(1, holes):
         for t in range(1, pigeons + 1):
-            cnf.append([-prefmin(j, t), prefmin(j + 1, t)])
+            append_clause([-prefmin(j, t), prefmin(j + 1, t)])
 
+    cnf.nv = max(cnf.nv, vpool.top)
     return cnf, vpool
